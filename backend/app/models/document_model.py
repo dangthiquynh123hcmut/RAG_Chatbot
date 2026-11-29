@@ -28,6 +28,7 @@ class Document(UUIDMixin, CreatedAtMixin, Base):
     markdown: Mapped[str | None] = mapped_column(Text, deferred=True)
     num_sections: Mapped[int | None] = mapped_column(Integer, server_default=text("0"))
     num_chunks: Mapped[int | None] = mapped_column(Integer, server_default=text("0"))
+    embedding_model: Mapped[str | None] = mapped_column(Text)
     # DocMeta.to_dict()
     meta: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
@@ -66,6 +67,7 @@ class Chunk(UUIDMixin, Base):
         ),
         Index("chunks_tsv_idx", "tsv", postgresql_using="gin"),
         Index("chunks_section_idx", "section_id"),
+        Index("chunks_document_idx", "document_id"),
     )
 
     document_id: Mapped[uuid.UUID] = mapped_column(

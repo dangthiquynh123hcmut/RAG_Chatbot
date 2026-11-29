@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { ChatMessage, QueryResult } from "../types.ts";
+import type { ChatMessage, QueryResult, StreamStage, StreamState } from "../types.ts";
 import ResultView from "./ResultView.tsx";
 
 const EXAMPLES: readonly string[] = [
@@ -12,6 +12,7 @@ interface ChatViewProps {
   messages: ChatMessage[];
   loading: boolean;
   sending: boolean;
+  stream: StreamState | null;
   error: string;
   filterCount: number;
   onSend: (text: string) => Promise<boolean>;
@@ -26,18 +27,53 @@ function formatTime(iso: string): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
 }
 
+const STAGE_LABEL: Record<StreamStage, string> = {
+  condensing: "Đang hiểu câu hỏi theo ngữ cảnh hội thoại…",
+  retrieving: "Đang tra cứu tài liệu…",
+  answering: "Đang soạn câu trả lời…",
+};
+
 function AssistantMessage({ message }: { message: ChatMessage }) {
-  if (isQueryResult(message.result)) return <ResultView result={message.result} />;
+  if (isQueryResult(message.result)) {
+    return (
+      <>
+        {message.result.condensed_query && (
+          <p className="hint condensed">Đã hiểu câu hỏi là: “{message.result.condensed_query}”</p>
+        )}
+        <ResultView result={message.result} />
+      </>
+    );
+  }
   return <div className="error">{message.content}</div>;
 }
 
-export default function ChatView({ messages, loading, sending, error, filterCount, onSend }: ChatViewProps) {
+function StreamingMessage({ stream }: { stream: StreamState | null }) {
+  const stage = stream?.stage ? STAGE_LABEL[stream.stage] : "Đang gửi câu hỏi…";
+  return (
+    <div className="msg assistant" aria-live="polite">
+      <div className="msg-meta">Trợ lý</div>
+      {stream?.query && stream.stage !== "condensing" && (
+        <p className="hint condensed">Đang tìm: “{stream.query}”</p>
+      )}
+      {stream?.text ? (
+        <div className="bubble streaming">{stream.text}</div>
+      ) : (
+        <div className="typing">
+          {stage}
+          {stream?.sourceCount != null && stream.stage === "answering" && ` (${stream.sourceCount} nguồn)`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ChatView({ messages, loading, sending, stream, error, filterCount, onSend }: ChatViewProps) {
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sending]);
+  }, [messages.length, sending, stream?.stage, stream?.text.length]);
 
   async function submit(text: string) {
     const q = text.trim();
@@ -84,12 +120,7 @@ export default function ChatView({ messages, loading, sending, error, filterCoun
             {m.role === "user" ? <div className="bubble">{m.content}</div> : <AssistantMessage message={m} />}
           </div>
         ))}
-        {sending && (
-          <div className="msg assistant">
-            <div className="msg-meta">Trợ lý</div>
-            <div className="typing">Đang tra cứu tài liệu…</div>
-          </div>
-        )}
+        {sending && <StreamingMessage stream={stream} />}
         <div ref={endRef} />
       </div>
 

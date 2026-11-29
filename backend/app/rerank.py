@@ -7,27 +7,29 @@ from typing import TYPE_CHECKING
 
 from .config import get_settings
 from .llm import chat_json, with_network_retry
+from .prompting import UNTRUSTED_SOURCES_RULE, neutralize, source_block
 
 if TYPE_CHECKING:
     from .candidates import Candidate
 
 log = logging.getLogger(__name__)
 
-LLM_RERANK_SYSTEM = """You are a reranker for a lookup system over standards, regulations and technical documents.
+LLM_RERANK_SYSTEM = f"""You are a reranker for a lookup system over standards, regulations and technical documents.
 For each candidate passage, score from 0 to 10 how DIRECTLY it contains the information that answers the question.
 - 10: the passage is exactly the section/article/paragraph that answers the question.
 - 5: related but does not answer directly.
 - 0: unrelated.
 Prefer the exact location (chapter, section, article, paragraph) if the question mentions one.
-Return JSON: {"scores": [{"id": <number>, "score": <0-10>}]} for ALL candidates."""
+{UNTRUSTED_SOURCES_RULE}
+Return JSON: {{"scores": [{{"id": <source id>, "score": <0-10>}}]}} for ALL candidates."""
 
 
 def _llm_rerank(query: str, cands: list[Candidate]) -> list[float]:
     blocks = []
     for i, c in enumerate(cands):
         text = c.content if len(c.content) <= 1500 else c.content[:1500] + " …"
-        blocks.append(f"[{i}] Document: {c.document_title}\nLocation: {' > '.join(c.path)}\n{text}")
-    user = f"Question: {query}\n\nCandidates:\n\n" + "\n\n---\n\n".join(blocks)
+        blocks.append(source_block(i, c.document_title, " > ".join(c.path), text))
+    user = f"Question: {neutralize(query)}\n\nCandidates:\n\n" + "\n\n".join(blocks)
     data = json.loads(chat_json(LLM_RERANK_SYSTEM, user))
     scores = [0.0] * len(cands)
     for item in data.get("scores", []):

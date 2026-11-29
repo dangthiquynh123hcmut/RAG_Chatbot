@@ -76,4 +76,5 @@ class Container(containers.DeclarativeContainer):
         session=session,
         repository=conversation_repository_provider,
         query_service=query_service_provider,
+        session_factory=session_factory_provider,
     )

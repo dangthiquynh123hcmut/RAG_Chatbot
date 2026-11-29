@@ -3,12 +3,25 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import func, insert, literal_column, select
+from sqlalchemy import func, insert, literal_column, select, text
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models.document_model import TSV_CONFIG, Chunk, Document, Section
 from app.repositories.interfaces.i_chunk_repository import IChunkRepository
 from app.repositories.section_repository import SECTION_COLUMNS
+
+
+_ITERATIVE_SCAN: dict[str, bool] = {}
+
+
+def _supports_iterative_scan(session: Session) -> bool:
+    url = str(session.get_bind().url)
+    if url not in _ITERATIVE_SCAN:
+        version = session.scalar(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")) or "0"
+        parts = tuple(int(p) for p in version.split(".")[:2] if p.isdigit())
+        _ITERATIVE_SCAN[url] = parts >= (0, 8)
+    return _ITERATIVE_SCAN[url]
 
 
 def _with_section(stmt):
@@ -26,17 +39,29 @@ class ChunkRepository(IChunkRepository):
         if rows:
             self.session.execute(insert(Chunk), rows)
 
+    def _tune_hnsw(self, k: int) -> bool:
+        settings = get_settings()
+        self.session.execute(text(f"SET LOCAL hnsw.ef_search = {max(int(settings.hnsw_ef_search), k)}"))
+        if settings.hnsw_iterative_scan == "off" or not _supports_iterative_scan(self.session):
+            return False
+        self.session.execute(text(f"SET LOCAL hnsw.iterative_scan = {settings.hnsw_iterative_scan}"))
+        return settings.hnsw_iterative_scan == "relaxed_order"
+
     def vector_search(self, query_vec: Sequence[float], document_ids: list[uuid.UUID] | None, k: int) -> list[dict]:
+        resort = self._tune_hnsw(k)
         distance = Chunk.embedding.cosine_distance(query_vec)
         stmt = (
             _with_section(select(Chunk.id.label("chunk_id"), Chunk.content, *SECTION_COLUMNS, (1 - distance).label("score")))
-            .where(Document.status == "ready")
+            .where(Document.status == "ready", Document.embedding_model == get_settings().active_embedding_model)
             .order_by(distance)
             .limit(k)
         )
         if document_ids:
             stmt = stmt.where(Chunk.document_id.in_(document_ids))
-        return [dict(row) for row in self.session.execute(stmt).mappings()]
+        rows = [dict(row) for row in self.session.execute(stmt).mappings()]
+        if resort:
+            rows.sort(key=lambda r: r["score"], reverse=True)
+        return rows
 
     def keyword_search(self, terms: list[str], document_ids: list[uuid.UUID] | None, k: int) -> list[dict]:
         if not terms:

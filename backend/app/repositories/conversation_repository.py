@@ -60,3 +60,14 @@ class ConversationRepository(IConversationRepository):
     def touch(self, conversation: Conversation) -> None:
         conversation.updated_at = func.now()
         self.session.flush()
+
+    def recent_messages(self, conversation_id: uuid.UUID, limit: int) -> list[Message]:
+        if limit <= 0:
+            return []
+        rows = self.session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at.desc())
+            .limit(limit)
+        ).all()
+        return list(reversed(rows))

@@ -7,12 +7,15 @@ from botocore.config import Config
 
 from .config import get_settings
 
-RETRY_CONFIG = Config(
-    retries={"max_attempts": 5, "mode": "adaptive"},
-    connect_timeout=10,
-    read_timeout=120,
-    max_pool_connections=32,
-)
+
+
+def retry_config() -> Config:
+    return Config(
+        retries={"max_attempts": 3, "mode": "standard"},
+        connect_timeout=10,
+        read_timeout=get_settings().llm_timeout_s,
+        max_pool_connections=32,
+    )
 
 
 @lru_cache
@@ -23,7 +26,7 @@ def session() -> boto3.Session:
 
 @lru_cache
 def bedrock_runtime():
-    return session().client("bedrock-runtime", config=RETRY_CONFIG)
+    return session().client("bedrock-runtime", config=retry_config())
 
 
 @lru_cache
@@ -31,7 +34,7 @@ def bedrock_agent_runtime():
     return session().client(
         "bedrock-agent-runtime",
         region_name=get_settings().bedrock_rerank_region,
-        config=RETRY_CONFIG,
+        config=retry_config(),
     )
 
 

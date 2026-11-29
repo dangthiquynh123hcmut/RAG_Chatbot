@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage, onUnauthorized, refreshSession, setToken } from "./api.ts";
+import { api, errorMessage, onUnauthorized, refreshSession, setToken, streamMessage } from "./api.ts";
 import ChatSidebar from "./components/ChatSidebar.tsx";
 import ChatView from "./components/ChatView.tsx";
 import DocumentPanel from "./components/DocumentPanel.tsx";
 import DocumentViewer from "./components/DocumentViewer.tsx";
 import LoginPage from "./components/LoginPage.tsx";
-import type { AuthResponse, ChatMessage, Conversation, DocumentInfo, HealthInfo, User } from "./types.ts";
+import type { AuthResponse, ChatMessage, Conversation, DocumentInfo, HealthInfo, StreamState, User } from "./types.ts";
 
 function upsertConversation(list: Conversation[], conv: Conversation): Conversation[] {
   return [conv, ...list.filter((c) => c.id !== conv.id)];
@@ -27,6 +27,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingConv, setLoadingConv] = useState(false);
   const [sending, setSending] = useState(false);
+  const [stream, setStream] = useState<StreamState | null>(null);
   const [chatError, setChatError] = useState("");
   const activeRef = useRef<string | null>(null);
 
@@ -155,17 +156,51 @@ export default function App() {
         setActiveId(convId);
         setConversations((list) => upsertConversation(list, conv));
       }
-      const res = await api.sendMessage(convId, text, selected);
-      setConversations((list) => upsertConversation(list, res.conversation));
-      if (activeRef.current === convId) {
-        setMessages((m) => [...m.filter((x) => x.id !== tempId), res.user_message, res.assistant_message]);
-      }
-      return true;
+      const targetId = convId;
+      let userSaved = false;
+      let finished = false;
+      setStream({ stage: null, query: null, sourceCount: null, text: "" });
+      await streamMessage(targetId, text, selected, (e) => {
+        const visible = activeRef.current === targetId;
+        switch (e.event) {
+          case "start":
+            userSaved = true;
+            setConversations((list) => upsertConversation(list, e.data.conversation));
+            if (visible) setMessages((m) => m.map((x) => (x.id === tempId ? e.data.user_message : x)));
+            break;
+          case "status":
+            setStream((s) => {
+              if (!s) return s;
+              const rewritten = e.data.query && e.data.query.trim() !== text.trim() ? e.data.query : s.query;
+              return { ...s, stage: e.data.stage, query: rewritten };
+            });
+            break;
+          case "sources":
+            setStream((s) => s && { ...s, sourceCount: e.data.sources.length });
+            break;
+          case "delta":
+            setStream((s) => s && { ...s, text: s.text + e.data.text });
+            break;
+          case "done":
+            finished = true;
+            setConversations((list) => upsertConversation(list, e.data.conversation));
+            if (visible) setMessages((m) => [...m, e.data.assistant_message]);
+            break;
+          case "error":
+            finished = true;
+            setChatError(e.data.detail);
+            break;
+        }
+      });
+      if (!userSaved) setMessages((m) => m.filter((x) => x.id !== tempId));
+      if (!finished) setChatError("Mất kết nối khi đang nhận câu trả lời. Hãy tải lại hội thoại.");
+      return userSaved;
     } catch (e) {
       setMessages((m) => m.filter((x) => x.id !== tempId));
       setChatError(errorMessage(e));
       return false;
     } finally {
+      setStream(null);
       setSending(false);
     }
   }
@@ -242,6 +277,7 @@ export default function App() {
           messages={messages}
           loading={loadingConv}
           sending={sending}
+          stream={stream}
           error={chatError}
           filterCount={selected.length}
           onSend={sendMessage}

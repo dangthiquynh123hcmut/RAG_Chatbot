@@ -103,6 +103,7 @@ class IngestService(IIngestService):
                     num_chunks=len(chunk_rows),
                     title=title,
                     meta=meta.to_dict(),
+                    embedding_model=settings.active_embedding_model,
                 )
             log.info("Ingested %s: %d sections, %d chunks", path.name, len(section_rows) - 1, len(chunk_rows))
         except Exception as exc:

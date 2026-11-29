@@ -1,7 +1,9 @@
+import json
 import os
 import uuid
 
 import pytest
+from sqlalchemy import text
 
 TEST_DB = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not TEST_DB, reason="TEST_DATABASE_URL not set")
@@ -16,9 +18,22 @@ def client(monkeypatch):
 
     monkeypatch.setenv("DATABASE_URL", TEST_DB)
     config.get_settings.cache_clear()
-    monkeypatch.setattr(
-        QueryService, "answer", lambda self, q, d, k: {"answer": f"echo: {q}", "found": True, "sources": []}
-    )
+    calls = []
+
+    def fake_answer(self, q, d, k, history=None):
+        calls.append({"query": q, "history": history})
+        return {"answer": f"echo: {q}", "found": True, "sources": []}
+
+    def fake_stream(self, q, d, k, history=None):
+        calls.append({"query": q, "history": history})
+        yield "status", {"stage": "retrieving"}
+        yield "delta", {"text": "echo: "}
+        yield "delta", {"text": q}
+        yield "result", {"answer": f"echo: {q}", "found": True, "sources": []}
+
+    monkeypatch.setattr(QueryService, "answer", fake_answer)
+    monkeypatch.setattr(QueryService, "stream", fake_stream)
+    main.app.state.rag_calls = calls
     with TestClient(main.app) as c:
         yield c
     config.get_settings.cache_clear()
@@ -64,6 +79,13 @@ def test_conversation_lifecycle(client):
     listed = client.get("/api/conversations", headers=alice).json()["conversations"]
     assert listed[0]["id"] == conv["id"] and listed[0]["message_count"] == 4
 
+    from app import main
+
+    calls = main.app.state.rag_calls
+    assert calls[0]["history"] == []
+    assert calls[1]["history"] == [{"role": "user", "content": "What is RAG?"},
+                                   {"role": "assistant", "content": "echo:   What is RAG?  "}]
+
     assert client.get(f"/api/conversations/{conv['id']}", headers=bob).status_code == 404
     assert client.post(f"/api/conversations/{conv['id']}/messages", json={"query": "hi there"}, headers=bob).status_code == 404
     assert client.get("/api/conversations", headers=bob).json()["conversations"] == []
@@ -72,6 +94,62 @@ def test_conversation_lifecycle(client):
     assert renamed["title"] == "Renamed"
     assert client.delete(f"/api/conversations/{conv['id']}", headers=alice).json() == {"deleted": conv["id"]}
     assert client.get(f"/api/conversations/{conv['id']}", headers=alice).status_code == 404
+
+
+def _sse(text):
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def test_stream_message(client):
+    from app import main
+
+    alice, bob = _login(client), _login(client)
+    conv = client.post("/api/conversations", json={}, headers=alice).json()
+    r = client.post(f"/api/conversations/{conv['id']}/messages/stream", json={"query": "What is RAG?"}, headers=alice)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    events = _sse(r.text)
+    assert [e for e, _ in events] == ["start", "status", "delta", "delta", "done"]
+    assert events[0][1]["user_message"]["content"] == "What is RAG?"
+    assert "".join(d["text"] for e, d in events if e == "delta") == "echo: What is RAG?"
+    done = events[-1][1]
+    assert done["assistant_message"]["content"] == "echo: What is RAG?"
+    assert done["conversation"]["title"] == "What is RAG?"
+
+    client.post(f"/api/conversations/{conv['id']}/messages/stream", json={"query": "And clause 3?"}, headers=alice)
+    assert main.app.state.rag_calls[-1]["history"][-1] == {"role": "assistant", "content": "echo: What is RAG?"}
+    detail = client.get(f"/api/conversations/{conv['id']}", headers=alice).json()
+    assert [m["role"] for m in detail["messages"]] == ["user", "assistant", "user", "assistant"]
+
+    r = client.post(f"/api/conversations/{conv['id']}/messages/stream", json={"query": "hi there"}, headers=bob)
+    assert r.status_code == 404
+
+
+def test_vector_search_skips_other_embedding_models(client):
+    from app.config import get_settings
+    from app.core.context import session_context
+    from app.models import Chunk, Document, Section
+    from app.repositories.chunk_repository import ChunkRepository
+
+    dim = get_settings().embedding_dim
+    with session_context(_session_factory()) as session:
+        docs = []
+        for model in (get_settings().active_embedding_model, "some-other-model"):
+            d = Document(filename=f"{uuid.uuid4().hex}.pdf", title="t", status="ready", embedding_model=model)
+            session.add(d)
+            session.flush()
+            s = Section(document_id=d.id, ord=0, depth=1, kind="section", path=["A"], refs={}, full_md="x")
+            session.add(s)
+            session.flush()
+            session.add(Chunk(document_id=d.id, section_id=s.id, part=0, content="x", embedding=[1.0] + [0.0] * (dim - 1)))
+            docs.append(d.id)
+        session.flush()
+        rows = ChunkRepository(session).vector_search([1.0] + [0.0] * (dim - 1), docs, 10)
+        assert [r["document_id"] for r in rows] == [docs[0]]
+        assert session.execute(text("SHOW hnsw.ef_search")).scalar() == str(get_settings().hnsw_ef_search)
 
 
 def test_document_crud(client):

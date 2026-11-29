@@ -108,6 +108,9 @@ export interface QueryResult {
   answer: string;
   primary: PrimaryResult | null;
   sources: Source[];
+  original_query?: string;
+  condensed_query?: string;
+  error?: string;
 }
 
 export interface UploadResult {
@@ -176,4 +179,21 @@ export interface SendMessageResponse {
   conversation: Conversation;
   user_message: ChatMessage;
   assistant_message: ChatMessage;
+}
+
+export type StreamStage = "condensing" | "retrieving" | "answering";
+
+export type StreamEvent =
+  | { event: "start"; data: { conversation: Conversation; user_message: ChatMessage } }
+  | { event: "status"; data: { stage: StreamStage; query?: string } }
+  | { event: "sources"; data: { sources: Source[] } }
+  | { event: "delta"; data: { text: string } }
+  | { event: "done"; data: { conversation: Conversation; assistant_message: ChatMessage } }
+  | { event: "error"; data: { detail: string } };
+
+export interface StreamState {
+  stage: StreamStage | null;
+  query: string | null;
+  sourceCount: number | null;
+  text: string;
 }

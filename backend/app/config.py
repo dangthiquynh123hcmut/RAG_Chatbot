@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     bedrock_rerank_model: str = "cohere.rerank-v3-5:0"
     bedrock_max_workers: int = 8
     llm_max_tokens: int = 2048
+    llm_timeout_s: float = 60.0
+    query_budget_s: float = 60.0
+    llm_price_input_per_mtok: float = 0.0
+    llm_price_output_per_mtok: float = 0.0
+    condense_history_messages: int = 6
 
     eval_judge_model: str = ""
     eval_judge_model_bedrock: str = "au.anthropic.claude-sonnet-5"
@@ -44,6 +49,9 @@ class Settings(BaseSettings):
     keyword_top_k: int = 30
     rerank_candidates: int = 20
     final_top_k: int = 5
+    require_verified_quote: bool = True
+    hnsw_ef_search: int = 100
+    hnsw_iterative_scan: str = "relaxed_order"
     reranker: str = "llm"
     cross_encoder_model: str = "BAAI/bge-reranker-v2-m3"
 
@@ -83,6 +91,9 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET (tối thiểu 32 ký tự) là bắt buộc khi APP_ENV khác 'development'")
         if self.llm_provider not in {"openai", "bedrock"}:
             raise ValueError("LLM_PROVIDER phải là 'openai' hoặc 'bedrock'")
+        self.hnsw_iterative_scan = self.hnsw_iterative_scan.strip().lower()
+        if self.hnsw_iterative_scan not in {"off", "relaxed_order", "strict_order"}:
+            raise ValueError("HNSW_ITERATIVE_SCAN phải là off | relaxed_order | strict_order")
         if self.reranker not in {"llm", "bedrock", "cross_encoder", "none"}:
             raise ValueError("RERANKER phải là llm | bedrock | cross_encoder | none")
         if (

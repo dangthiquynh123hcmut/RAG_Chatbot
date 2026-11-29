@@ -30,7 +30,7 @@ def offline(monkeypatch):
     def fake_chat(system, user, temperature=0.0, model=None):
         if "judge" in system:
             return json.dumps({"faithfulness": 1.0, "correctness": "correct", "reason": "ok"})
-        sources = re.findall(r"\[SOURCE (\d+)\][^\n]*\nLocation: ([^\n]*)\n\n(.*?)(?=\n\n========|\Z)", user, re.S)
+        sources = re.findall(r'<source id="(\d+)">\nDocument: [^\n]*\nLocation: ([^\n]*)\n\n(.*?)\n</source>', user, re.S)
         question = user.split("\n", 1)[0].lower()
         if "mars" in question:
             return json.dumps({"found": False, "source": 0, "quote": "", "answer": "Not found."})
@@ -197,3 +197,74 @@ def test_passes_critique_threshold():
     assert not passes_critique({"groundedness": 4, "standalone": 3, "relevance": 5}, 4)
     assert passes_critique(None, 4)
     assert _rating({"rating": "5"}) == 5 and _rating(7) is None and _rating("x") is None
+
+
+def _answer(be, question, reply):
+    from app.config import get_settings
+
+    trace = rag.retrieve(question, None, None, be, "none")
+    if isinstance(reply, Exception):
+        def fake(system, user, temperature=0.0, model=None):
+            raise reply
+    else:
+        def fake(system, user, temperature=0.0, model=None):
+            return json.dumps(reply)
+    rag.chat_json, original = fake, rag.chat_json
+    try:
+        return rag.generate_answer(trace, be), get_settings()
+    finally:
+        rag.chat_json = original
+
+
+def test_answer_failure_is_not_reported_as_found(docs, offline):
+    be = mem.MemoryBackend.from_paths(docs, None)
+    res, _ = _answer(be, "Who supervises the survey work?", RuntimeError("secret upstream detail"))
+    assert res["found"] is False and res["primary"] is None
+    assert res["error"] == "answer_generation_failed"
+    assert "secret" not in res["answer"] and res["sources"]
+
+
+def test_reference_hit_does_not_override_abstention(docs, offline):
+    be = mem.MemoryBackend.from_paths(docs, None)
+    res, _ = _answer(be, "What does Article 3 provide?", {"found": False, "source": 0, "quote": "", "answer": "Not found."})
+    assert res["found"] is False and res["primary"] is None
+    assert res["sources"][0]["match_type"] == "reference"
+
+
+def test_unverified_quote_is_rejected_unless_disabled(docs, offline, monkeypatch):
+    be = mem.MemoryBackend.from_paths(docs, None)
+    reply = {"found": True, "source": 1, "quote": "The contractor approves every survey report.", "answer": "Contractor."}
+    res, settings = _answer(be, "Who supervises the survey work?", reply)
+    assert res["found"] is False and res["primary"] is None and res["unverified_answer"] == "Contractor."
+    monkeypatch.setattr(settings, "require_verified_quote", False)
+    res, _ = _answer(be, "Who supervises the survey work?", reply)
+    assert res["found"] is True and res["primary"]["quote_verified"] is False
+
+
+def test_verified_answer_is_accepted(docs, offline):
+    be = mem.MemoryBackend.from_paths(docs, None)
+    quote = "The project owner is responsible for supervising the survey work."
+    res, _ = _answer(be, "Who supervises the survey work?", {"found": True, "source": 1, "quote": quote, "answer": "The owner."})
+    assert res["found"] is True and res["primary"]["quote_verified"] is True
+
+
+def test_keyword_terms_keep_numbers():
+    from app.candidates import keyword_terms
+
+    assert keyword_terms("ISO 27001 requirements in Article 3 of 2023") == ["iso", "27001", "requirements", "article", "3", "2023"]
+
+
+def test_quote_in_accepts_paragraphs_around_skipped_table():
+    text = ("We employ three types of regularization.\n\nResidual Dropout We apply dropout to each sub-layer.\n\n"
+            "| Model | BLEU |\n|---|---|\n| Big | 28.4 |\n\nLabel Smoothing We employed label smoothing of 0.1.")
+    quote = "Residual Dropout We apply dropout to each sub-layer.\n\nLabel Smoothing We employed label smoothing of 0.1."
+    assert rag.quote_in(quote, text)
+    assert not rag.quote_in(quote + "\n\nWe also used weight decay of 0.01 everywhere.", text)
+    assert not rag.quote_in("Residual Dropout We apply dropout to each sub-layer and to attention.", text)
+
+
+def test_citation_match_handles_numbered_headings():
+    assert runner._citation_ok("According to Section 1 (Introduction), recurrence is slow.", {"num": "1"}) is True
+    assert runner._citation_ok('According to Section 5.2 under Chapter 5, it used 8 GPUs.', {"num": "5.2"}) is True
+    assert runner._citation_ok("According to Section 5.3, Adam was used.", {"num": "5.2"}) is False
+    assert runner._citation_ok("According to Section 2 of Chapter 1, ...", {"chapter": "1", "section": "2"}) is True

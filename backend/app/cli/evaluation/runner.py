@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +22,8 @@ KS = (1, 3, 5, 10)
 BRANCHES = ("vector", "keyword", "hybrid", "rerank", "pipeline", "reference")
 CONTAINS = {"exact", "ancestor"}
 EXACT = {"exact"}
-CITATION_KEYS = ("chapter", "section", "article", "clause", "point")
+CITATION_KEYS = ("chapter", "section", "num", "article", "clause", "point")
+NUMBERED = re.compile(r"\d+(?:\.\d+)*")
 
 JUDGE_SYSTEM = """You are a judge evaluating answers from a document lookup system.
 Given the question, the SOURCES the system used, the system's answer and the reference answer (if any).
@@ -118,8 +120,16 @@ def _judge(item: EvalItem, result: dict) -> dict:
         return {"faithfulness": None, "correctness": None, "reason": f"judge error: {exc}"}
 
 
+def _as_num(refs: dict, gold_refs: dict) -> dict:
+    out = dict(refs)
+    section = out.get("section")
+    if section and "section" not in gold_refs and "num" not in out and NUMBERED.fullmatch(section):
+        out["num"] = out.pop("section")
+    return out
+
+
 def _citation_ok(answer: str, gold_refs: dict) -> bool | None:
-    cited = {k: v for k, v in parse_references(answer or "").items() if k in CITATION_KEYS}
+    cited = {k: v for k, v in _as_num(parse_references(answer or ""), gold_refs).items() if k in CITATION_KEYS}
     if not cited or not gold_refs:
         return None
     return all(gold_refs.get(k) == v for k, v in cited.items() if k in gold_refs) and any(k in gold_refs for k in cited)

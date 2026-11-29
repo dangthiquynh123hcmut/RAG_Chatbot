@@ -9,6 +9,7 @@ import type {
   SectionDetail,
   SectionNode,
   SendMessageResponse,
+  StreamEvent,
   UploadResult,
   User,
 } from "./types.ts";
@@ -166,6 +167,46 @@ export const api = {
       jsonBody("POST", { query, document_ids: documentIds.length ? documentIds : null })
     ),
 };
+
+function parseEvent(block: string): StreamEvent | null {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+  }
+  if (!data.length) return null;
+  return { event, data: JSON.parse(data.join("\n")) } as StreamEvent;
+}
+
+export async function streamMessage(
+  conversationId: string,
+  query: string,
+  documentIds: string[],
+  onEvent: (e: StreamEvent) => void
+): Promise<void> {
+  const res = await send(`/conversations/${conversationId}/messages/stream`, {
+    ...jsonBody("POST", { query, document_ids: documentIds.length ? documentIds : null }),
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+  });
+  if (!res.body) throw new Error("Trình duyệt không hỗ trợ đọc phản hồi dạng luồng");
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value.replace(/\r\n/g, "\n");
+    let cut = buffer.indexOf("\n\n");
+    while (cut !== -1) {
+      const parsed = parseEvent(buffer.slice(0, cut));
+      buffer = buffer.slice(cut + 2);
+      if (parsed) onEvent(parsed);
+      cut = buffer.indexOf("\n\n");
+    }
+  }
+  const tail = parseEvent(buffer.trim());
+  if (tail) onEvent(tail);
+}
 
 export async function fetchFigure(documentId: string, name: string): Promise<Blob> {
   return (await send(`/documents/${documentId}/figures/${name}`)).blob();

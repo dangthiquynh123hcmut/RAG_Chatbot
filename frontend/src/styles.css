@@ -741,6 +741,31 @@ blockquote.unverified {
   font-size: 13px;
 }
 
+.msg.assistant .bubble.streaming {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px 14px 14px 4px;
+  max-width: 100%;
+}
+
+.msg.assistant .bubble.streaming::after {
+  content: "▍";
+  color: var(--accent);
+  animation: caret-blink 1s steps(2, start) infinite;
+}
+
+@keyframes caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.hint.condensed {
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+
 .empty-chat {
   margin: auto;
   text-align: center;

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 
 from app.schemas.conversation_schema import (
     ConversationDetailResponse,
@@ -39,3 +40,7 @@ class IConversationService(ABC):
     ) -> SendMessageResponse:
         """Store the question, answer it with the RAG pipeline and store the answer. The question is
         committed before the (slow) answer, so no transaction stays open meanwhile."""
+
+    @abstractmethod
+    def stream_message(self, conversation_id: uuid.UUID, user_id: uuid.UUID, request: MessageCreate) -> Iterator[str]:
+        """Like send_message, as Server-Sent Events: start, status, sources, delta..., then done (or error)."""

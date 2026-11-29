@@ -100,3 +100,14 @@ def init_db(database: Database) -> None:
             "Khi đổi provider/model embedding cần tạo lại DB: docker compose down -v; docker compose up -d db "
             "(hoặc viết một migration Alembic đổi kiểu cột rồi nạp lại tài liệu)"
         )
+    with database.engine.connect() as conn:
+        stale = conn.execute(
+            text("SELECT count(*) FROM documents WHERE status = 'ready' AND embedding_model IS DISTINCT FROM :m"),
+            {"m": settings.active_embedding_model},
+        ).scalar()
+    if stale:
+        logging.getLogger(__name__).warning(
+            "%d tài liệu được nhúng bằng model khác %s; chúng bị loại khỏi tìm kiếm vector cho tới khi nạp lại (reindex)",
+            stale,
+            settings.active_embedding_model,
+        )

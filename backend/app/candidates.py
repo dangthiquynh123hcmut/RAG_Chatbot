@@ -46,7 +46,7 @@ class SearchBackend(Protocol):
 def keyword_terms(query: str, limit: int = 30) -> list[str]:
     uniq: list[str] = []
     for t in re.findall(r"\w+", query.lower()):
-        if len(t) < 2 or t in STOPWORDS or t.isdigit() or "_" in t:
+        if (len(t) < 2 and not t.isdigit()) or t in STOPWORDS or "_" in t:
             continue
         if t not in uniq:
             uniq.append(t)

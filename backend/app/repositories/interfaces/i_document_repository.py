@@ -44,7 +44,12 @@ class IDocumentRepository(ABC):
         num_chunks: int,
         title: str,
         meta: dict,
+        embedding_model: str,
     ) -> None:
+        pass
+
+    @abstractmethod
+    def count_stale_embeddings(self, embedding_model: str) -> int:
         pass
 
     @abstractmethod

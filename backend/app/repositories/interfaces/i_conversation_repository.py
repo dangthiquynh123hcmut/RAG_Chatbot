@@ -37,3 +37,7 @@ class IConversationRepository(ABC):
     @abstractmethod
     def touch(self, conversation: Conversation) -> None:
         """Set updated_at to now."""
+
+    @abstractmethod
+    def recent_messages(self, conversation_id: uuid.UUID, limit: int) -> list[Message]:
+        """The last `limit` messages, oldest first."""

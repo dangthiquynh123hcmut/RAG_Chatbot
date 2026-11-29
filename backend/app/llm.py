@@ -5,12 +5,14 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import numpy as np
 
 from .config import get_settings
+from .telemetry import call_timeout, check_budget, record_usage, remaining_s
 
 log = logging.getLogger(__name__)
 
@@ -33,12 +35,16 @@ def is_transient_network_error(exc: Exception) -> bool:
 def with_network_retry(fn, *args, **kwargs):
     attempts = len(NETWORK_BACKOFF_S) + 1
     for attempt in range(attempts):
+        check_budget()
         try:
             return fn(*args, **kwargs)
         except Exception as exc:
             if attempt == attempts - 1 or not is_transient_network_error(exc):
                 raise
             delay = NETWORK_BACKOFF_S[attempt]
+            left = remaining_s()
+            if left is not None and left <= delay + 1:
+                raise
             log.warning("Network error (%s), retry %d/%d in %ss", type(exc).__name__, attempt + 1, attempts - 1, delay)
             time.sleep(delay)
 
@@ -50,7 +56,11 @@ def openai_client():
     settings = get_settings()
     if not settings.openai_api_key:
         raise RuntimeError("Thiếu OPENAI_API_KEY trong file .env (hoặc đặt LLM_PROVIDER=bedrock)")
-    return OpenAI(api_key=settings.openai_api_key)
+    return OpenAI(api_key=settings.openai_api_key, timeout=settings.llm_timeout_s, max_retries=1)
+
+
+def _openai_timeout() -> float:
+    return call_timeout(get_settings().llm_timeout_s)
 
 
 def _openai_embed(texts: list[str], batch_size: int = 64) -> list[np.ndarray]:
@@ -63,6 +73,7 @@ def _openai_embed(texts: list[str], batch_size: int = 64) -> list[np.ndarray]:
             model=settings.embedding_model,
             input=batch,
             dimensions=settings.embedding_dim,
+            timeout=_openai_timeout(),
         )
         out.extend(np.array(d.embedding, dtype=np.float32) for d in resp.data)
     return out
@@ -164,7 +175,9 @@ def _rejects_temperature(exc: Exception) -> bool:
     return err.get("Code") == "ValidationException" and "temperature" in str(err.get("Message", "")).lower()
 
 
-def bedrock_converse(model: str, messages: list, max_tokens: int, temperature: float, system: list | None = None):
+def bedrock_converse(
+    model: str, messages: list, max_tokens: int, temperature: float, system: list | None = None, stream: bool = False
+):
     from .aws import bedrock_runtime
 
     def call(with_temperature: bool):
@@ -174,7 +187,8 @@ def bedrock_converse(model: str, messages: list, max_tokens: int, temperature: f
         kwargs: dict = {"modelId": model, "messages": messages, "inferenceConfig": config}
         if system:
             kwargs["system"] = system
-        return with_network_retry(bedrock_runtime().converse, **kwargs)
+        client = bedrock_runtime()
+        return with_network_retry(client.converse_stream if stream else client.converse, **kwargs)
 
     if model in _NO_TEMPERATURE_MODELS:
         return call(False)
@@ -190,32 +204,89 @@ def bedrock_converse(model: str, messages: list, max_tokens: int, temperature: f
 
 def _bedrock_chat_json(system: str, user: str, temperature: float, model: str | None) -> str:
     settings = get_settings()
+    model = model or settings.bedrock_llm_model
     resp = bedrock_converse(
-        model or settings.bedrock_llm_model,
+        model,
         [{"role": "user", "content": [{"text": user}]}],
         settings.llm_max_tokens,
         temperature,
         system=[{"text": system + JSON_ONLY_SUFFIX}],
     )
+    usage = resp.get("usage") or {}
+    record_usage(model, usage.get("inputTokens"), usage.get("outputTokens"))
     parts = resp["output"]["message"]["content"]
     text = "".join(p.get("text", "") for p in parts)
     return extract_json(text)
 
 
+def _openai_messages(system: str, user: str) -> list[dict]:
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
 def _openai_chat_json(system: str, user: str, temperature: float, model: str | None) -> str:
     settings = get_settings()
+    model = model or settings.llm_model
     resp = with_network_retry(
         openai_client().chat.completions.create,
-        model=model or settings.llm_model,
+        model=model,
         temperature=temperature,
         max_tokens=settings.llm_max_tokens,
         response_format={"type": "json_object"},
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
+        messages=_openai_messages(system, user),
+        timeout=_openai_timeout(),
     )
+    if resp.usage:
+        record_usage(model, resp.usage.prompt_tokens, resp.usage.completion_tokens)
     return resp.choices[0].message.content or "{}"
+
+
+def _bedrock_chat_stream(system: str, user: str, temperature: float, model: str | None) -> Iterator[str]:
+    settings = get_settings()
+    model = model or settings.bedrock_llm_model
+    resp = bedrock_converse(
+        model,
+        [{"role": "user", "content": [{"text": user}]}],
+        settings.llm_max_tokens,
+        temperature,
+        system=[{"text": system + JSON_ONLY_SUFFIX}],
+        stream=True,
+    )
+    for event in resp["stream"]:
+        check_budget()
+        delta = event.get("contentBlockDelta", {}).get("delta", {}).get("text")
+        if delta:
+            yield delta
+        usage = event.get("metadata", {}).get("usage")
+        if usage:
+            record_usage(model, usage.get("inputTokens"), usage.get("outputTokens"))
+
+
+def _openai_chat_stream(system: str, user: str, temperature: float, model: str | None) -> Iterator[str]:
+    settings = get_settings()
+    model = model or settings.llm_model
+    stream = with_network_retry(
+        openai_client().chat.completions.create,
+        model=model,
+        temperature=temperature,
+        max_tokens=settings.llm_max_tokens,
+        response_format={"type": "json_object"},
+        messages=_openai_messages(system, user),
+        stream=True,
+        stream_options={"include_usage": True},
+        timeout=_openai_timeout(),
+    )
+    for chunk in stream:
+        check_budget()
+        if chunk.usage:
+            record_usage(model, chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+        if chunk.choices and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content
+
+
+def chat_json_stream(system: str, user: str, temperature: float = 0.0, model: str | None = None) -> Iterator[str]:
+    if get_settings().llm_provider == "bedrock":
+        return _bedrock_chat_stream(system, user, temperature, model)
+    return _openai_chat_stream(system, user, temperature, model)
 
 
 def vision_text(prompt: str, png: bytes, max_tokens: int = 600) -> str:

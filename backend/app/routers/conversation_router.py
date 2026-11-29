@@ -3,6 +3,7 @@ from typing import Annotated
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, status
+from fastapi.responses import StreamingResponse
 
 from app.core.containers import Container
 from app.schemas.common_schema import DeletedResponse
@@ -60,3 +61,13 @@ def delete_conversation(conversation_id: uuid.UUID, user: CurrentUser, service: 
 @inject
 def send_message(conversation_id: uuid.UUID, req: MessageCreate, user: CurrentUser, service: ConversationServiceDep):
     return service.send_message(conversation_id, user.id, req)
+
+
+@router.post("/{conversation_id}/messages/stream", response_class=StreamingResponse)
+@inject
+def stream_message(conversation_id: uuid.UUID, req: MessageCreate, user: CurrentUser, service: ConversationServiceDep):
+    return StreamingResponse(
+        service.stream_message(conversation_id, user.id, req),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
