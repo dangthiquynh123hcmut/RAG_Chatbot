@@ -8,7 +8,6 @@ import type {
   HealthInfo,
   SectionDetail,
   SectionNode,
-  SendMessageResponse,
   StreamEvent,
   UploadResult,
   User,
@@ -161,11 +160,6 @@ export const api = {
     requestJson<Conversation>(`/conversations/${id}`, jsonBody("PATCH", { title })),
   deleteConversation: (id: string) =>
     requestJson<{ deleted: string }>(`/conversations/${id}`, { method: "DELETE" }),
-  sendMessage: (conversationId: string, query: string, documentIds: string[]) =>
-    requestJson<SendMessageResponse>(
-      `/conversations/${conversationId}/messages`,
-      jsonBody("POST", { query, document_ids: documentIds.length ? documentIds : null })
-    ),
 };
 
 function parseEvent(block: string): StreamEvent | null {

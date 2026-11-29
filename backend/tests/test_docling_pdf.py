@@ -145,3 +145,144 @@ def test_paragraph_continuation_across_float():
 def test_description_markdown_headings_removed():
     raw = "# Figure Description\n\nThis **diagram** shows\nthe attention pipeline."
     assert clean_description(raw) == "This diagram shows the attention pipeline."
+
+
+def _doc_with_text(paragraphs, pictures=0):
+    from docling_core.types.doc import DocItemLabel
+
+    doc = DoclingDocument(name="t")
+    for _ in range(pictures):
+        doc.add_picture()
+    for p in paragraphs:
+        doc.add_text(label=DocItemLabel.TEXT, text=p)
+    return doc
+
+
+class _FakeConverter:
+    def __init__(self, doc):
+        self.doc, self.calls = doc, 0
+
+    def convert(self, path):
+        self.calls += 1
+        return type("R", (), {"document": self.doc})()
+
+
+def test_text_fallback_decision():
+    from app.docling_pdf import needs_text_fallback
+
+    assert needs_text_fallback(0, 32000)
+    assert needs_text_fallback(5000, 32000)
+    assert not needs_text_fallback(30000, 32000)
+    assert not needs_text_fallback(0, 200)
+
+
+def test_document_text_chars_ignores_pictures_and_counts_tables():
+    from app.docling_pdf import document_text_chars
+
+    doc = _doc_with_text(["Hello world", "Second paragraph."], pictures=3)
+    doc.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[_cell("abc", 0, 0)]))
+    assert document_text_chars(doc) == len("Helloworld") + len("Secondparagraph.") + 3
+
+
+@pytest.mark.parametrize("pypdfium_text,expected_backend", [(["Body text " * 300], "pypdfium"), ([], "docling_parse")])
+def test_pdf_falls_back_to_pypdfium_when_text_is_lost(monkeypatch, tmp_path, pypdfium_text, expected_backend):
+    from app import docling_pdf
+
+    figures_only = _doc_with_text([], pictures=5)
+    fakes = {"docling_parse": _FakeConverter(figures_only), "pypdfium": _FakeConverter(_doc_with_text(pypdfium_text))}
+    monkeypatch.setattr(docling_pdf, "_get_converter", lambda do_ocr, backend="docling_parse": fakes[backend])
+    monkeypatch.setattr(docling_pdf, "text_layer_chars", lambda path: 3000)
+    stats = docling_pdf.ConversionStats()
+    doc = docling_pdf._convert_pdf(tmp_path / "x.pdf", False, stats)
+    assert doc is fakes[expected_backend].doc
+    assert fakes["pypdfium"].calls == 1 and stats.notes
+
+
+def test_pdf_with_good_text_is_converted_once(monkeypatch, tmp_path):
+    from app import docling_pdf
+
+    good = _FakeConverter(_doc_with_text(["x" * 2900]))
+    alt = _FakeConverter(_doc_with_text(["y" * 3000]))
+    monkeypatch.setattr(docling_pdf, "_get_converter", lambda do_ocr, backend="docling_parse": good if backend == "docling_parse" else alt)
+    monkeypatch.setattr(docling_pdf, "text_layer_chars", lambda path: 3000)
+    assert docling_pdf._convert_pdf(tmp_path / "x.pdf", False, docling_pdf.ConversionStats()) is good.doc
+    assert alt.calls == 0
+
+
+def test_reading_order_text_fixes_span_order():
+    from app.docling_pdf import reading_order_text
+
+    words = [(382, 629, 450, 659, "You"), (455, 629, 558, 659, "improperly"), (709, 629, 740, 659, "to"),
+             (745, 629, 780, 659, "the"), (785, 629, 860, 659, "vector"), (865, 629, 965, 659, "database"),
+             (558, 629, 640, 659, "ingested"), (645, 629, 709, 659, "data")]
+    assert reading_order_text(words) == "You improperly ingested data to the vector database"
+    two_lines = [(10, 40, 50, 60, "second"), (10, 10, 50, 30, "first")]
+    assert reading_order_text(two_lines) == "first second"
+
+
+def test_split_heading_fragments_are_merged():
+    from app.docling_pdf import merge_split_headings
+
+    heads = [
+        ("Set correct", 15, (1212, 550, 1341, 580)),
+        ("Introduce re-ranking:", 15, (1553, 550, 1792, 580)),
+        ("hyperparameters:", 15, (1212, 584, 1410, 614)),
+        ("Problem", 16, (100, 100, 200, 130)),
+    ]
+    assert merge_split_headings(heads) == {2: 0}
+    stacked = [("3 Model Architecture", 1, (50, 100, 300, 120)), ("Overview", 1, (50, 124, 200, 144))]
+    assert merge_split_headings(stacked) == {}
+
+
+def test_printed_toc_is_read_from_text(tmp_path):
+    import pymupdf
+
+    from app.docling_pdf import read_printed_toc
+
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((72, 72), "Cover")
+    toc_page = pdf.new_page()
+    for i, line in enumerate(["Introduction", "03", "Why evaluate?", "04", "Working with datasets", "18",
+                              "Table of Contents"]):
+        toc_page.insert_text((72, 72 + 20 * i), line)
+    for _ in range(18):
+        pdf.new_page()
+    path = tmp_path / "deck.pdf"
+    pdf.save(path)
+    assert read_printed_toc(path) == [(1, "Introduction", 3), (1, "Why evaluate?", 4), (1, "Working with datasets", 18)]
+
+    plain = pymupdf.open()
+    plain.new_page().insert_text((72, 72), "Just a paragraph with the number\n12\nin it.")
+    plain_path = tmp_path / "plain.pdf"
+    plain.save(plain_path)
+    assert read_printed_toc(plain_path) == []
+
+
+def test_toc_matching_tolerates_suffixes_and_hyphens():
+    from app.docling_pdf import match_toc, norm_title
+
+    toc = {norm_title(t): (1, t) for t in ["Why your RAG system might be underperforming",
+                                           "Evaluating a RAG application from End-to-End (E2E)", "Latency"]}
+    heading = "Why your RAG system might be underperforming: problems and solutions"
+    assert match_toc(heading, toc) == (1, heading)
+    assert match_toc("Evaluating a RAG application from End to-End (E2E)", toc)[0] == 1
+    assert match_toc("Latency", toc) == (1, "Latency")
+    assert match_toc("Pick the right embedding model", toc) is None
+
+
+def test_restructure_merges_labels_and_nests_colon_headings():
+    from app.docling_pdf import restructure_headings
+
+    blocks = ["# Guide", "## Underperforming", "intro",
+              "### Problem", "### You might be embedding data incorrectly", "body 1",
+              "### Solution", "### Pick the right embedding model", "body 2",
+              "### Calibrate chunk size:", "tip", "### Problem", "### Retrieval is slow", "body 3"]
+    assert restructure_headings(blocks) == [
+        "# Guide", "## Underperforming", "intro",
+        "### Problem: You might be embedding data incorrectly", "body 1",
+        "### Solution: Pick the right embedding model", "body 2",
+        "#### Calibrate chunk size:", "tip",
+        "### Problem: Retrieval is slow", "body 3",
+    ]
+    single = ["## Abstract", "text", "## Methods:", "x"]
+    assert restructure_headings(single) == ["## Abstract", "text", "### Methods:", "x"]

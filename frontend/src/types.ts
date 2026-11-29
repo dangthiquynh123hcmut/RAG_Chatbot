@@ -175,12 +175,6 @@ export interface ConversationDetail extends Conversation {
   messages: ChatMessage[];
 }
 
-export interface SendMessageResponse {
-  conversation: Conversation;
-  user_message: ChatMessage;
-  assistant_message: ChatMessage;
-}
-
 export type StreamStage = "condensing" | "retrieving" | "answering";
 
 export type StreamEvent =

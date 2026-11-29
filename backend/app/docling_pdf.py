@@ -37,6 +37,8 @@ FIGURE_PROMPT = (
 )
 # Multi-panel figures: Docling often detects each panel as its own picture, with the caption attached to only
 # one of them and the panel titles as separate short text items. These settings decide what counts as one figure.
+TEXT_FALLBACK_MIN_CHARS = 500
+TEXT_FALLBACK_RATIO = 0.3
 PANEL_GAP_PT = 24.0
 PANEL_LABEL_MAX_WORDS = 8
 CROP_PAD_PT = 4.0
@@ -173,10 +175,11 @@ def available() -> bool:
     return True
 
 
-def _get_converter(do_ocr: bool):
+def _get_converter(do_ocr: bool, backend: str = "docling_parse"):
+    key = (do_ocr, backend)
     with _converter_lock:
-        if do_ocr in _converters:
-            return _converters[do_ocr]
+        if key in _converters:
+            return _converters[key]
         from docling.datamodel.accelerator_options import AcceleratorOptions
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
@@ -195,9 +198,60 @@ def _get_converter(do_ocr: bool):
         opts.generate_page_images = s.formula_vlm
         opts.images_scale = 2.0
         opts.accelerator_options = AcceleratorOptions(num_threads=s.docling_threads)
-        converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
-        _converters[do_ocr] = converter
+        format_kwargs: dict = {"pipeline_options": opts}
+        if backend == "pypdfium":
+            from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
+
+            format_kwargs["backend"] = PyPdfiumDocumentBackend
+        converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(**format_kwargs)})
+        _converters[key] = converter
         return converter
+
+
+def text_layer_chars(path: Path) -> int:
+    import pymupdf
+
+    with pymupdf.open(path) as pdf:
+        return sum(len(re.sub(r"\s+", "", page.get_text())) for page in pdf)
+
+
+def document_text_chars(doc) -> int:
+    from docling_core.types.doc import DocItemLabel
+
+    skip = {DocItemLabel.PICTURE, getattr(DocItemLabel, "CHART", DocItemLabel.PICTURE)}
+    total = 0
+    for item, _level in doc.iterate_items():
+        if getattr(item, "label", None) in skip:
+            continue
+        if getattr(item, "label", None) == DocItemLabel.TABLE:
+            total += sum(len(re.sub(r"\s+", "", c.text or "")) for c in item.data.table_cells)
+        else:
+            total += len(re.sub(r"\s+", "", getattr(item, "text", "") or ""))
+    return total
+
+
+def needs_text_fallback(extracted_chars: int, layer_chars: int) -> bool:
+    return layer_chars >= TEXT_FALLBACK_MIN_CHARS and extracted_chars < TEXT_FALLBACK_RATIO * layer_chars
+
+
+def _convert_pdf(path: Path, do_ocr: bool, stats: "ConversionStats"):
+    with _convert_lock:
+        doc = _get_converter(do_ocr).convert(str(path)).document
+    if do_ocr:
+        return doc
+    layer = text_layer_chars(path)
+    got = document_text_chars(doc)
+    if not needs_text_fallback(got, layer):
+        return doc
+    log.warning("docling-parse extracted %d of %d text-layer chars from %s; retrying with pypdfium", got, layer, path.name)
+    with _convert_lock:
+        alt = _get_converter(False, "pypdfium").convert(str(path)).document
+    alt_chars = document_text_chars(alt)
+    if alt_chars <= got:
+        stats.notes.append(f"docling-parse chỉ lấy được {got}/{layer} ký tự; pypdfium cũng không khá hơn ({alt_chars})")
+        return doc
+    stats.notes.append(f"docling-parse chỉ lấy được {got}/{layer} ký tự; dùng pypdfium ({alt_chars} ký tự)")
+    return alt
 
 
 def _get_docx_converter():
@@ -396,10 +450,11 @@ def convert_document(path: Path, doc_key: str | None = None, do_ocr: bool = Fals
     is_pdf = path.suffix.lower() == ".pdf"
     stats = ConversionStats()
     picture_labels = {DocItemLabel.PICTURE, getattr(DocItemLabel, "CHART", DocItemLabel.PICTURE)}
-    converter = _get_converter(do_ocr) if is_pdf else _get_docx_converter()
-    with _convert_lock:
-        result = converter.convert(str(path))
-    doc = result.document
+    if is_pdf:
+        doc = _convert_pdf(path, do_ocr, stats)
+    else:
+        with _convert_lock:
+            doc = _get_docx_converter().convert(str(path)).document
 
     toc = read_toc(path) if is_pdf else []
     toc_by_title: dict[str, tuple[int, str]] = {}
