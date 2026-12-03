@@ -13,7 +13,6 @@ from app.schemas.document_schema import (
     DocumentResponse,
     MetadataUpdate,
     MetadataUpdateResponse,
-    ReindexResponse,
     SectionTreeResponse,
     UploadResponse,
 )
@@ -70,20 +69,6 @@ def get_tree(document_id: uuid.UUID, _: CurrentUser, service: DocumentServiceDep
 @inject
 def update_metadata(document_id: uuid.UUID, req: MetadataUpdate, _: AdminUser, service: DocumentServiceDep):
     return service.update_metadata(document_id, req)
-
-
-@router.post("/{document_id}/reindex", response_model=ReindexResponse)
-@inject
-def reindex_document(
-    document_id: uuid.UUID,
-    background: BackgroundTasks,
-    _: AdminUser,
-    service: DocumentServiceDep,
-    ingest_service: IngestServiceDep,
-):
-    job = service.reindex(document_id)
-    background.add_task(ingest_service.process_document, job.document_id, job.path)
-    return ReindexResponse(id=str(document_id), status="processing")
 
 
 @router.delete("/{document_id}", response_model=DeletedResponse)

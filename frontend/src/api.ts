@@ -143,13 +143,11 @@ export const api = {
     return requestJson<UploadResult>("/documents", { method: "POST", body: form });
   },
   deleteDocument: (id: string) => requestJson<{ deleted: string }>(`/documents/${id}`, { method: "DELETE" }),
-  reindexDocument: (id: string) =>
-    requestJson<{ id: string; status: string }>(`/documents/${id}/reindex`, { method: "POST" }),
   getTree: (id: string) => requestJson<{ sections: SectionNode[] }>(`/documents/${id}/tree`),
   getMarkdown: (id: string) => requestText(`/documents/${id}/markdown`),
   getSection: (id: string) => requestJson<SectionDetail>(`/sections/${id}`),
   updateMetadata: (id: string, meta: Partial<DocumentMeta>) =>
-    requestJson<{ document: DocumentInfo; reindex_recommended: boolean }>(
+    requestJson<{ document: DocumentInfo }>(
       `/documents/${id}/metadata`,
       jsonBody("PATCH", meta)
     ),

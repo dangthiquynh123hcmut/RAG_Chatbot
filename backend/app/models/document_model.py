@@ -28,7 +28,6 @@ class Document(UUIDMixin, CreatedAtMixin, Base):
     markdown: Mapped[str | None] = mapped_column(Text, deferred=True)
     num_sections: Mapped[int | None] = mapped_column(Integer, server_default=text("0"))
     num_chunks: Mapped[int | None] = mapped_column(Integer, server_default=text("0"))
-    embedding_model: Mapped[str | None] = mapped_column(Text)
     # DocMeta.to_dict()
     meta: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 

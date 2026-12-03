@@ -2,21 +2,17 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core.containers import Container
-from app.core.context import get_current_session
 from app.core.database import init_db
 from app.core.exceptions import AppException
 from app.core.middleware import SessionMiddleware
-from app.repositories.document_repository import DocumentRepository
 from app.routers.auth_router import router as auth_router
 from app.routers.conversation_router import router as conversation_router
 from app.routers.document_router import router as document_router
@@ -64,11 +60,9 @@ app = create_app()
 
 
 @app.get("/api/health")
-def health(session: Annotated[Session, Depends(get_current_session)]) -> dict:
+def health() -> dict:
     s = get_settings()
-    stale = DocumentRepository(session).count_stale_embeddings(s.active_embedding_model)
     return {
-        "stale_embedding_documents": stale,
         "status": "ok",
         "provider": s.llm_provider,
         "llm_model": s.active_llm_model,

@@ -68,10 +68,6 @@ class IDocumentService(ABC):
         """Manual metadata (source='manual'), kept by later ingestions."""
 
     @abstractmethod
-    def reindex(self, document_id: uuid.UUID) -> IngestJob:
-        """Set the document back to 'processing' (committed); the job ingests its stored file again."""
-
-    @abstractmethod
     def delete_document(self, document_id: uuid.UUID) -> None:
         """The document, its index, stored file, markdown and figures."""
 

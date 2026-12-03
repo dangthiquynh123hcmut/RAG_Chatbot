@@ -92,7 +92,7 @@ export default function MetadataPanel({ doc, isAdmin, onSaved }: MetadataPanelPr
       setForm(toForm(res.document.meta, res.document.title));
       setEditing(false);
       setMessage(
-        "Đã lưu. Nhận diện tài liệu trong câu hỏi dùng ngay metadata mới; bấm \"Xử lý lại\" để cập nhật cả ngữ cảnh tiêu đề/tác giả trong embedding."
+        "Đã lưu. Nhận diện tài liệu trong câu hỏi dùng ngay metadata mới; xóa và tải lại tài liệu để cập nhật cả ngữ cảnh tiêu đề/tác giả trong embedding."
       );
     } catch (err) {
       setError(errorMessage(err));

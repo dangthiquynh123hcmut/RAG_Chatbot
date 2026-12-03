@@ -50,12 +50,6 @@ class UploadResponse(BaseModel):
 
 class MetadataUpdateResponse(BaseModel):
     document: DocumentResponse
-    reindex_recommended: bool = True
-
-
-class ReindexResponse(BaseModel):
-    id: str
-    status: str
 
 
 class SectionNode(BaseModel):

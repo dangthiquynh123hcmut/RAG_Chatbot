@@ -128,7 +128,7 @@ def test_stream_message(client):
     assert r.status_code == 404
 
 
-def test_vector_search_skips_other_embedding_models(client):
+def test_vector_search_sets_ef_search(client):
     from app.config import get_settings
     from app.core.context import session_context
     from app.models import Chunk, Document, Section
@@ -136,19 +136,16 @@ def test_vector_search_skips_other_embedding_models(client):
 
     dim = get_settings().embedding_dim
     with session_context(_session_factory()) as session:
-        docs = []
-        for model in (get_settings().active_embedding_model, "some-other-model"):
-            d = Document(filename=f"{uuid.uuid4().hex}.pdf", title="t", status="ready", embedding_model=model)
-            session.add(d)
-            session.flush()
-            s = Section(document_id=d.id, ord=0, depth=1, kind="section", path=["A"], refs={}, full_md="x")
-            session.add(s)
-            session.flush()
-            session.add(Chunk(document_id=d.id, section_id=s.id, part=0, content="x", embedding=[1.0] + [0.0] * (dim - 1)))
-            docs.append(d.id)
+        d = Document(filename=f"{uuid.uuid4().hex}.pdf", title="t", status="ready")
+        session.add(d)
         session.flush()
-        rows = ChunkRepository(session).vector_search([1.0] + [0.0] * (dim - 1), docs, 10)
-        assert [r["document_id"] for r in rows] == [docs[0]]
+        s = Section(document_id=d.id, ord=0, depth=1, kind="section", path=["A"], refs={}, full_md="x")
+        session.add(s)
+        session.flush()
+        session.add(Chunk(document_id=d.id, section_id=s.id, part=0, content="x", embedding=[1.0] + [0.0] * (dim - 1)))
+        session.flush()
+        rows = ChunkRepository(session).vector_search([1.0] + [0.0] * (dim - 1), [d.id], 10)
+        assert [r["document_id"] for r in rows] == [d.id]
         assert session.execute(text("SHOW hnsw.ef_search")).scalar() == str(get_settings().hnsw_ef_search)
 
 

@@ -83,16 +83,7 @@ class DocumentService(IDocumentService):
         document.meta = meta.to_dict()
         document.title = meta.title or document.title
         self.session.flush()
-        return MetadataUpdateResponse(document=DocumentResponse.model_validate(document), reindex_recommended=True)
-
-    def reindex(self, document_id: uuid.UUID) -> IngestJob:
-        path = stored_file(document_id)
-        if path is None:
-            raise NotFoundError("Không còn file gốc để xử lý lại")
-        document = self._document(document_id, lock=True)
-        document.status, document.error = "processing", None
-        self.session.commit()
-        return IngestJob(document_id, path)
+        return MetadataUpdateResponse(document=DocumentResponse.model_validate(document))
 
     def delete_document(self, document_id: uuid.UUID) -> None:
         self.documents.delete(self._document(document_id))

@@ -52,7 +52,7 @@ class ChunkRepository(IChunkRepository):
         distance = Chunk.embedding.cosine_distance(query_vec)
         stmt = (
             _with_section(select(Chunk.id.label("chunk_id"), Chunk.content, *SECTION_COLUMNS, (1 - distance).label("score")))
-            .where(Document.status == "ready", Document.embedding_model == get_settings().active_embedding_model)
+            .where(Document.status == "ready")
             .order_by(distance)
             .limit(k)
         )

@@ -135,12 +135,6 @@ export default function DocumentPanel({
               </button>
               {isAdmin && (
                 <>
-                  <button
-                    disabled={d.status === "processing"}
-                    onClick={() => void runAction(() => api.reindexDocument(d.id))}
-                  >
-                    Xử lý lại
-                  </button>
                   <button className="danger" onClick={() => remove(d)}>
                     Xóa
                   </button>

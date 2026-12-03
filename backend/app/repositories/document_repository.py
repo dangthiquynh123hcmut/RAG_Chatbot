@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, undefer
 
 from app.models.document_model import Document
@@ -54,7 +54,6 @@ class DocumentRepository(IDocumentRepository):
         num_chunks: int,
         title: str,
         meta: dict,
-        embedding_model: str,
     ) -> None:
         self.session.execute(
             update(Document)
@@ -67,18 +66,7 @@ class DocumentRepository(IDocumentRepository):
                 num_chunks=num_chunks,
                 title=title,
                 meta=meta,
-                embedding_model=embedding_model,
             )
-        )
-
-    def count_stale_embeddings(self, embedding_model: str) -> int:
-        return int(
-            self.session.scalar(
-                select(func.count())
-                .select_from(Document)
-                .where(Document.status == "ready", Document.embedding_model.is_distinct_from(embedding_model))
-            )
-            or 0
         )
 
     def update_meta(self, document_id: uuid.UUID, meta: dict, title: str) -> None:

@@ -54,7 +54,7 @@ def cmd_extract_metadata(args: argparse.Namespace) -> None:
         if meta is None:
             continue
         print(f"{doc_id}  [{meta.source}] {display_label(meta, meta.title)}  aliases={meta.aliases}")
-    print("Chạy 'reindex' cho từng tài liệu nếu muốn cập nhật ngữ cảnh tiêu đề/tác giả trong embedding.")
+    print("Xóa và tải lại tài liệu nếu muốn cập nhật ngữ cảnh tiêu đề/tác giả trong embedding.")
 
 
 def cmd_create_user(args: argparse.Namespace) -> None:
