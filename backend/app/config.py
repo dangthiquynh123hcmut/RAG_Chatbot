@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     embedding_model: str = "text-embedding-3-large"
     embedding_dim: int = 1536
+    embedding_provider: str = ""
+
+    vllm_base_url: str = "https://vllm.danhnc.io.vn/v1"
+    vllm_api_key: str = ""
+    vllm_llm_model: str = "cyankiwi/gemma-4-31B-it-AWQ-4bit"
 
     aws_profile: str = ""
     aws_region: str = "ap-southeast-2"
@@ -39,6 +44,7 @@ class Settings(BaseSettings):
     eval_judge_model: str = ""
     eval_judge_model_bedrock: str = "au.anthropic.claude-sonnet-5"
     eval_judge_model_openai: str = "gpt-4o"
+    eval_judge_model_vllm: str = ""
 
     database_url: str = "postgresql://rag:rag@localhost:5432/rag"
 
@@ -89,15 +95,20 @@ class Settings(BaseSettings):
         self.app_env = self.app_env.strip().lower()
         if not self.is_development and len(self.jwt_secret) < 32:
             raise ValueError("JWT_SECRET (tối thiểu 32 ký tự) là bắt buộc khi APP_ENV khác 'development'")
-        if self.llm_provider not in {"openai", "bedrock"}:
-            raise ValueError("LLM_PROVIDER phải là 'openai' hoặc 'bedrock'")
+        if self.llm_provider not in {"openai", "bedrock", "vllm"}:
+            raise ValueError("LLM_PROVIDER phải là 'openai', 'bedrock' hoặc 'vllm'")
+        self.embedding_provider = self.embedding_provider.strip().lower()
+        if not self.embedding_provider:
+            self.embedding_provider = "bedrock" if self.llm_provider == "vllm" else self.llm_provider
+        if self.embedding_provider not in {"openai", "bedrock"}:
+            raise ValueError("EMBEDDING_PROVIDER phải là 'openai' hoặc 'bedrock' (vLLM không có endpoint embeddings)")
         self.hnsw_iterative_scan = self.hnsw_iterative_scan.strip().lower()
         if self.hnsw_iterative_scan not in {"off", "relaxed_order", "strict_order"}:
             raise ValueError("HNSW_ITERATIVE_SCAN phải là off | relaxed_order | strict_order")
         if self.reranker not in {"llm", "bedrock", "cross_encoder", "none"}:
             raise ValueError("RERANKER phải là llm | bedrock | cross_encoder | none")
         if (
-            self.llm_provider == "bedrock"
+            self.embedding_provider == "bedrock"
             and self.bedrock_embedding_model.startswith("amazon.titan-embed-text-v2")
             and self.embedding_dim not in TITAN_V2_DIMS
         ):
@@ -110,17 +121,21 @@ class Settings(BaseSettings):
 
     @property
     def active_llm_model(self) -> str:
+        if self.llm_provider == "vllm":
+            return self.vllm_llm_model
         return self.bedrock_llm_model if self.llm_provider == "bedrock" else self.llm_model
 
     @property
     def judge_model(self) -> str:
         if self.eval_judge_model:
             return self.eval_judge_model
+        if self.llm_provider == "vllm":
+            return self.eval_judge_model_vllm or self.vllm_llm_model
         return self.eval_judge_model_bedrock if self.llm_provider == "bedrock" else self.eval_judge_model_openai
 
     @property
     def active_embedding_model(self) -> str:
-        return self.bedrock_embedding_model if self.llm_provider == "bedrock" else self.embedding_model
+        return self.bedrock_embedding_model if self.embedding_provider == "bedrock" else self.embedding_model
 
 
 @lru_cache

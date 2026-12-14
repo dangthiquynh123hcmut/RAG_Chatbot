@@ -119,7 +119,7 @@ export interface UploadResult {
 
 export interface HealthInfo {
   status: string;
-  provider: "openai" | "bedrock";
+  provider: "openai" | "bedrock" | "vllm";
   llm_model: string;
   embedding_model: string;
   embedding_dim: number;

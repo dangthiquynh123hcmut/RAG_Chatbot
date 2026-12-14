@@ -69,5 +69,6 @@ def health() -> dict:
         "embedding_model": s.active_embedding_model,
         "embedding_dim": s.embedding_dim,
         "reranker": s.reranker,
-        "aws_region": s.aws_region if s.llm_provider == "bedrock" else None,
+        "embedding_provider": s.embedding_provider,
+        "aws_region": s.aws_region if "bedrock" in {s.llm_provider, s.embedding_provider} else None,
     }

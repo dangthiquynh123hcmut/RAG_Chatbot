@@ -1,6 +1,5 @@
 # Đánh giá hệ thống RAG: cách viết test case và cách chấm
 
-Tài liệu này giải thích từ đầu đến cuối cách bộ test được tạo ra, hệ thống được chấm như thế nào, từng chỉ số có nghĩa là gì, và cách đọc báo cáo. Phần cuối là một ví dụ thật: đánh giá trên bài "Attention Is All You Need", gồm cả những lỗi đã tìm ra và cách sửa.
 
 Mã nguồn liên quan nằm trong `backend/app/cli/evaluation/`:
 

@@ -55,8 +55,25 @@ def openai_client():
 
     settings = get_settings()
     if not settings.openai_api_key:
-        raise RuntimeError("Thiếu OPENAI_API_KEY trong file .env (hoặc đặt LLM_PROVIDER=bedrock)")
+        raise RuntimeError("Thiếu OPENAI_API_KEY trong file .env (hoặc đặt LLM_PROVIDER=bedrock hoặc vllm)")
     return OpenAI(api_key=settings.openai_api_key, timeout=settings.llm_timeout_s, max_retries=1)
+
+
+@lru_cache
+def vllm_client():
+    from openai import OpenAI
+
+    settings = get_settings()
+    return OpenAI(
+        base_url=settings.vllm_base_url,
+        api_key=settings.vllm_api_key or "EMPTY",
+        timeout=settings.llm_timeout_s,
+        max_retries=1,
+    )
+
+
+def chat_client():
+    return vllm_client() if get_settings().llm_provider == "vllm" else openai_client()
 
 
 def _openai_timeout() -> float:
@@ -132,13 +149,13 @@ def _bedrock_embed(texts: list[str], input_type: str) -> list[np.ndarray]:
 
 
 def embed_texts(texts: list[str]) -> list[np.ndarray]:
-    if get_settings().llm_provider == "bedrock":
+    if get_settings().embedding_provider == "bedrock":
         return _bedrock_embed(texts, "search_document")
     return _openai_embed(texts)
 
 
 def embed_query(text: str) -> np.ndarray:
-    if get_settings().llm_provider == "bedrock":
+    if get_settings().embedding_provider == "bedrock":
         return _bedrock_embed([text], "search_query")[0]
     return _openai_embed([text])[0]
 
@@ -225,9 +242,9 @@ def _openai_messages(system: str, user: str) -> list[dict]:
 
 def _openai_chat_json(system: str, user: str, temperature: float, model: str | None) -> str:
     settings = get_settings()
-    model = model or settings.llm_model
+    model = model or settings.active_llm_model
     resp = with_network_retry(
-        openai_client().chat.completions.create,
+        chat_client().chat.completions.create,
         model=model,
         temperature=temperature,
         max_tokens=settings.llm_max_tokens,
@@ -263,9 +280,9 @@ def _bedrock_chat_stream(system: str, user: str, temperature: float, model: str 
 
 def _openai_chat_stream(system: str, user: str, temperature: float, model: str | None) -> Iterator[str]:
     settings = get_settings()
-    model = model or settings.llm_model
+    model = model or settings.active_llm_model
     stream = with_network_retry(
-        openai_client().chat.completions.create,
+        chat_client().chat.completions.create,
         model=model,
         temperature=temperature,
         max_tokens=settings.llm_max_tokens,
@@ -306,7 +323,7 @@ def vision_text(prompt: str, png: bytes, max_tokens: int = 600) -> str:
     import base64
 
     resp = with_network_retry(
-        openai_client().chat.completions.create,
+        chat_client().chat.completions.create,
         model=model,
         temperature=0.0,
         max_tokens=max_tokens,

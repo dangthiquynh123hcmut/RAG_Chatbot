@@ -61,7 +61,7 @@ class MemChunk:
 class EmbeddingCache:
     def __init__(self, cache_dir: Path | None):
         s = get_settings()
-        self.tag = f"{s.llm_provider}:{s.active_embedding_model}:{s.embedding_dim}"
+        self.tag = f"{s.embedding_provider}:{s.active_embedding_model}:{s.embedding_dim}"
         self.path = None
         self.data: dict[str, np.ndarray] = {}
         if cache_dir:

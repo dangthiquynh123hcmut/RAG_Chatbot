@@ -241,7 +241,13 @@ export default function App() {
         <h1>Tra cứu tài liệu</h1>
         <span className="sub">
           {health &&
-            `${health.provider === "bedrock" ? `Bedrock (${health.aws_region ?? ""})` : "OpenAI"} · ${
+            `${
+              health.provider === "bedrock"
+                ? `Bedrock (${health.aws_region ?? ""})`
+                : health.provider === "vllm"
+                  ? "vLLM"
+                  : "OpenAI"
+            } · ${
               health.llm_model
             } · rerank: ${health.reranker}`}
         </span>

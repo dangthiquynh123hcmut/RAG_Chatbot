@@ -93,13 +93,14 @@ def cmd_check_aws(args: argparse.Namespace) -> None:
         except Exception as exc:
             steps.append((name, False, f"{type(exc).__name__}: {exc}"))
 
-    run("STS GetCallerIdentity", lambda: caller_identity()["arn"])
+    if "bedrock" in {s.llm_provider, s.embedding_provider} or s.reranker == "bedrock":
+        run("STS GetCallerIdentity", lambda: caller_identity()["arn"])
     run(
-        f"Embedding {s.bedrock_embedding_model}",
+        f"Embedding {s.embedding_provider} {s.active_embedding_model}",
         lambda: f"vector {len(embed_query('Scope of this regulation'))} chiều",
     )
     run(
-        f"Converse {s.bedrock_llm_model}",
+        f"Chat {s.llm_provider} {s.active_llm_model}",
         lambda: chat_json("You are a connectivity check assistant.", 'Return {"ok": true}'),
     )
     if s.reranker == "bedrock" or args.all:
@@ -140,6 +141,6 @@ def register_admin(sub) -> None:
     p.add_argument("--display-name")
     p.add_argument("--admin", action="store_true")
     p.set_defaults(func=cmd_create_user)
-    p = sub.add_parser("check-aws", help="Verify IAM credentials and Bedrock model access")
+    p = sub.add_parser("check-aws", help="Verify LLM, embedding and rerank access")
     p.add_argument("--all", action="store_true", help="Also test Bedrock rerank even if RERANKER is not bedrock")
     p.set_defaults(func=cmd_check_aws)
