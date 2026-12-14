@@ -25,6 +25,7 @@ services:
       - "8000:8000"
     volumes:
       - ./backend/storage:/app/storage
+      - ./models:/models:ro
       - ${AWS_DIR:-${USERPROFILE:-${HOME}}/.aws}:/aws:ro
     depends_on:
       db:

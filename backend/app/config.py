@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-large"
     embedding_dim: int = 1536
     embedding_provider: str = ""
+    local_embedding_model: str = "BAAI/bge-m3"
+    local_embedding_max_seq: int = 1024
+    local_embedding_batch: int = 16
 
     vllm_base_url: str = "https://vllm.danhnc.io.vn/v1"
     vllm_api_key: str = ""
@@ -99,9 +102,9 @@ class Settings(BaseSettings):
             raise ValueError("LLM_PROVIDER phải là 'openai', 'bedrock' hoặc 'vllm'")
         self.embedding_provider = self.embedding_provider.strip().lower()
         if not self.embedding_provider:
-            self.embedding_provider = "bedrock" if self.llm_provider == "vllm" else self.llm_provider
-        if self.embedding_provider not in {"openai", "bedrock"}:
-            raise ValueError("EMBEDDING_PROVIDER phải là 'openai' hoặc 'bedrock' (vLLM không có endpoint embeddings)")
+            self.embedding_provider = "local" if self.llm_provider == "vllm" else self.llm_provider
+        if self.embedding_provider not in {"openai", "bedrock", "local"}:
+            raise ValueError("EMBEDDING_PROVIDER phải là 'openai', 'bedrock' hoặc 'local' (vLLM không có endpoint embeddings)")
         self.hnsw_iterative_scan = self.hnsw_iterative_scan.strip().lower()
         if self.hnsw_iterative_scan not in {"off", "relaxed_order", "strict_order"}:
             raise ValueError("HNSW_ITERATIVE_SCAN phải là off | relaxed_order | strict_order")
@@ -135,6 +138,8 @@ class Settings(BaseSettings):
 
     @property
     def active_embedding_model(self) -> str:
+        if self.embedding_provider == "local":
+            return self.local_embedding_model
         return self.bedrock_embedding_model if self.embedding_provider == "bedrock" else self.embedding_model
 
 

@@ -9,6 +9,7 @@ from app.docling_pdf import (
     SCI_EXPONENT_RE,
     LayoutEntry,
     clean_description,
+    find_decorative,
     continues_paragraph,
     find_panel_groups,
     is_numbered_heading,
@@ -132,6 +133,38 @@ def test_body_text_between_pictures_breaks_the_group():
     entries = _nips_figure2_entries()
     entries.insert(3, LayoutEntry("other", 4, (108, 230, 504, 260)))
     assert find_panel_groups(entries) == []
+
+
+LETTER = {n: (612.0, 792.0) for n in range(1, 6)}
+
+
+def test_real_figures_are_not_decorative():
+    assert find_decorative(_nips_figure2_entries(), LETTER) == set()
+
+
+def test_small_icon_is_decorative():
+    entries = [LayoutEntry("picture", 2, (100, 300, 142, 342)), LayoutEntry("picture", 2, (100, 400, 142, 442), captions=1)]
+    assert find_decorative(entries, LETTER) == {0}
+
+
+def test_picture_inside_header_band_is_decorative():
+    entries = [LayoutEntry("picture", 1, (450, 20, 580, 58)), LayoutEntry("picture", 1, (100, 20, 500, 400))]
+    assert find_decorative(entries, LETTER) == {0}
+
+
+def test_logo_repeated_across_pages_is_decorative():
+    entries = [
+        LayoutEntry("picture", 1, (72, 100, 322, 167)),
+        LayoutEntry("other", 1, (72, 200, 540, 400)),
+        LayoutEntry("picture", 3, (200, 500, 450, 567)),
+        LayoutEntry("picture", 4, (72, 100, 400, 300)),
+    ]
+    assert find_decorative(entries, LETTER) == {0, 2}
+
+
+def test_large_same_size_figures_on_two_pages_are_kept():
+    entries = [LayoutEntry("picture", 1, (72, 100, 540, 500)), LayoutEntry("picture", 2, (72, 100, 540, 500))]
+    assert find_decorative(entries, LETTER) == set()
 
 
 def test_paragraph_continuation_across_float():

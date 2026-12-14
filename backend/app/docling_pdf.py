@@ -42,6 +42,10 @@ TEXT_FALLBACK_RATIO = 0.3
 PANEL_GAP_PT = 24.0
 PANEL_LABEL_MAX_WORDS = 8
 CROP_PAD_PT = 4.0
+DECOR_MARGIN_FRAC = 0.08
+DECOR_ICON_MAX_PT = 48.0
+DECOR_REPEAT_TOL_PT = 2.0
+DECOR_REPEAT_MAX_AREA_FRAC = 0.06
 SENTENCE_END_RE = re.compile(r"[.!?:;…)\]\"'”’]$")
 ENUM_START_RE = re.compile(r"^([a-zđ]|[ivx]{1,4}|\d{1,3})[).]\s", re.IGNORECASE)
 MD_HEADING_LINE_RE = re.compile(r"^\s*#{1,6}\s")
@@ -73,6 +77,7 @@ class ConversionStats:
     formulas_vlm: int = 0
     described_figures: int = 0
     merged_panels: int = 0
+    decorative_pictures: int = 0
     joined_paragraphs: int = 0
     notes: list[str] = field(default_factory=list)
 
@@ -101,6 +106,28 @@ def _attached_label(label: Box, pictures: list[Box]) -> bool:
         return False
     centre = (label[0] + label[2]) / 2
     return any(p[0] <= centre <= p[2] and (label[2] - label[0]) <= 1.5 * (p[2] - p[0]) + PANEL_GAP_PT for p in pictures)
+
+
+def find_decorative(entries: list[LayoutEntry], page_sizes: dict[int, tuple[float, float]]) -> set[int]:
+    pics = [
+        (i, e.page, e.box, page_sizes[e.page]) for i, e in enumerate(entries)
+        if e.kind == "picture" and not e.captions and e.box is not None and e.page in page_sizes
+    ]
+    out: set[int] = set()
+    for i, page, (l, t, r, b), (pw, ph) in pics:
+        w, h = r - l, b - t
+        if max(w, h) < DECOR_ICON_MAX_PT:
+            out.add(i)
+        elif b <= ph * DECOR_MARGIN_FRAC or t >= ph * (1 - DECOR_MARGIN_FRAC):
+            out.add(i)
+        elif w * h < DECOR_REPEAT_MAX_AREA_FRAC * pw * ph and any(
+            p2 != page
+            and abs((r2 - l2) - w) <= DECOR_REPEAT_TOL_PT
+            and abs((b2 - t2) - h) <= DECOR_REPEAT_TOL_PT
+            for j, p2, (l2, t2, r2, b2), _ in pics if j != i
+        ):
+            out.add(i)
+    return out
 
 
 def find_panel_groups(entries: list[LayoutEntry]) -> list[tuple[list[int], list[int]]]:
@@ -479,7 +506,8 @@ def convert_document(path: Path, doc_key: str | None = None, do_ocr: bool = Fals
     text_labels = {DocItemLabel.TEXT, getattr(DocItemLabel, "PARAGRAPH", DocItemLabel.TEXT)}
 
     items = [item for item, _level in doc.iterate_items()]
-    page_heights = {no: page.size.height for no, page in doc.pages.items()}
+    page_sizes = {no: (page.size.width, page.size.height) for no, page in doc.pages.items()}
+    page_heights = {no: size[1] for no, size in page_sizes.items()}
     entries: list[LayoutEntry] = []
     for item in items:
         page_no, box = _item_box(item, page_heights)
@@ -497,8 +525,12 @@ def convert_document(path: Path, doc_key: str | None = None, do_ocr: bool = Fals
             kind = "other"
         captions = len(getattr(item, "captions", []) or []) if kind == "picture" else 0
         entries.append(LayoutEntry(kind, page_no, box, captions))
+    decorative = find_decorative(entries, page_sizes)
+    for i in decorative:
+        entries[i].kind = "skip"
+    stats.decorative_pictures = len(decorative)
     panel_groups: dict[int, tuple[list[int], list[int]]] = {}
-    absorbed: set[int] = set()
+    absorbed: set[int] = set(decorative)
     for pics, labels in find_panel_groups(entries):
         panel_groups[pics[0]] = (pics, labels)
         absorbed.update(pics[1:])

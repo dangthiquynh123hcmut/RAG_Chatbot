@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
@@ -148,14 +149,48 @@ def _bedrock_embed(texts: list[str], input_type: str) -> list[np.ndarray]:
         return list(pool.map(_titan_embed_one, texts))
 
 
+_local_model_lock = threading.Lock()
+
+
+@lru_cache
+def _local_model():
+    from sentence_transformers import SentenceTransformer
+
+    settings = get_settings()
+    name = settings.local_embedding_model
+    if name.startswith(("/", "./")) and not Path(name).is_dir():
+        raise RuntimeError(f"Không thấy model embedding tại {name}: tải bge-m3 vào thư mục models/ trước (xem readme)")
+    with _local_model_lock:
+        model = SentenceTransformer(settings.local_embedding_model, device="cpu")
+    model.max_seq_length = settings.local_embedding_max_seq
+    dim = model.get_embedding_dimension()
+    if dim != settings.embedding_dim:
+        raise RuntimeError(f"{settings.local_embedding_model} trả vector {dim} chiều nhưng EMBEDDING_DIM={settings.embedding_dim}")
+    return model
+
+
+def _local_embed(texts: list[str]) -> list[np.ndarray]:
+    settings = get_settings()
+    vectors = _local_model().encode(
+        texts, batch_size=settings.local_embedding_batch, normalize_embeddings=True, convert_to_numpy=True
+    )
+    return [np.asarray(v, dtype=np.float32) for v in vectors]
+
+
 def embed_texts(texts: list[str]) -> list[np.ndarray]:
-    if get_settings().embedding_provider == "bedrock":
+    provider = get_settings().embedding_provider
+    if provider == "local":
+        return _local_embed(texts)
+    if provider == "bedrock":
         return _bedrock_embed(texts, "search_document")
     return _openai_embed(texts)
 
 
 def embed_query(text: str) -> np.ndarray:
-    if get_settings().embedding_provider == "bedrock":
+    provider = get_settings().embedding_provider
+    if provider == "local":
+        return _local_embed([text])[0]
+    if provider == "bedrock":
         return _bedrock_embed([text], "search_query")[0]
     return _openai_embed([text])[0]
 

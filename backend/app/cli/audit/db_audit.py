@@ -51,7 +51,9 @@ def check_vectors(rows: list[dict]) -> list[Check]:
     checks.append(Check("Giá trị vector", "fail" if details else "pass",
                         f"{len(bad)} NaN/Inf, {len(zero)} vector rỗng", details))
 
-    normalized_expected = s.embedding_provider == "bedrock" and "titan-embed-text-v2" in s.active_embedding_model
+    normalized_expected = s.embedding_provider == "local" or (
+        s.embedding_provider == "bedrock" and "titan-embed-text-v2" in s.active_embedding_model
+    )
     spread = float(np.max(np.abs(norms - 1.0))) if len(norms) else 0.0
     norm_status = _status(spread, 0.02, 0.1, False) if normalized_expected else "info"
     checks.append(Check("Độ dài vector (norm)", norm_status,
